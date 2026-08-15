@@ -1,4 +1,5 @@
 import { exec, toast } from './assets/kernelsu.js'
+import { setDynamicText, setStatusText, t } from './i18n.js'
 import './assets/mwc.js'
 
 document.querySelector('div.preload-hidden').classList.remove('preload-hidden')
@@ -81,7 +82,7 @@ exec('resetprop ro.build.version.release && resetprop ro.build.version.sdk').the
 	const container = document.querySelector('#android-version .card-row__sub')
 
 	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
+		setDynamicText(container, () => t('msg_failed_load'))
 		return
 	}
 	const results = result.stdout.replaceAll('\n', ' ')
@@ -94,7 +95,7 @@ exec('susfs show variant').then((result) => {
 	const container = document.querySelector('#susfs-variant .card-row__sub')
 
 	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
+		setDynamicText(container, () => t('msg_failed_load'))
 		return
 	}
 	container.innerText = result.stdout
@@ -105,10 +106,11 @@ exec("cat /proc/version | awk '{print $3}' && uname -r").then((result) => {
 	const container = document.querySelector('#kernel-version .card-row__sub')
 
 	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
+		setDynamicText(container, () => t('msg_failed_load'))
 		return
 	}
-	container.innerText = `Default: ${result.stdout.replace('\n', '\nSpoofed: ')}`
+	const [defaultRelease, spoofedRelease] = result.stdout.split('\n')
+	setDynamicText(container, () => `${t('label_default')} ${defaultRelease}\n${t('label_spoofed')} ${spoofedRelease}`)
 })
 
 // Load Device Model Status
@@ -116,32 +118,26 @@ exec('resetprop ro.product.manufacturer && resetprop ro.product.model && resetpr
 	const container = document.querySelector('#device-model .card-row__sub')
 
 	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
+		setDynamicText(container, () => t('msg_failed_load'))
 		return
 	}
 	container.innerText = result.stdout.replace('\n', ' ').replace('\n', ' | ')
 })
 
 // Load Custom ROM Status
-exec('[[ -n "$(find /system -iname "*lineage*")" ]] && echo "Yes" || echo "No"').then((result) => {
+exec('[[ -n "$(find /system -iname "*lineage*")" ]]').then((result) => {
 	const container = document.querySelector('#custom-rom .card-row__sub')
+	const found = result.errno === 0
 
-	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
-		return
-	}
-	container.innerText = result.stdout
+	setDynamicText(container, () => t(found ? 'msg_yes' : 'msg_no'))
 })
 
 // Load ..5.u.S Status
-exec('[[ -e /sdcard/..5.u.S ]] && echo "Abnormal" || echo "Normal"').then((result) => {
+exec('[[ -e /sdcard/..5.u.S ]]').then((result) => {
 	const container = document.querySelector('#sus-status .card-row__sub')
+	const abnormal = result.errno === 0
 
-	if (result.errno !== 0) {
-		container.innerText = 'Failed to load'
-		return
-	}
-	container.innerText = result.stdout
+	setDynamicText(container, () => t(abnormal ? 'msg_sus_abnormal' : 'msg_sus_normal'))
 })
 
 // Recommended Modules
@@ -153,23 +149,32 @@ exec('ksud module list').then((result) => {
 	const moduleIds = modules.map((mod) => mod.id)
 	const cardRows = container.querySelectorAll('.card-row')
 
-	cardRows.forEach((row) => {
-		const moduleKey = row.getAttribute('data-module')
-		const statusSpan = row.querySelector('.status-text')
+	const markInstalled = (card) => {
+		if (card) setStatusText(card.querySelector('.status-text'), 'status_installed', '#4CAF50')
+	}
 
-		if (moduleIds.includes(moduleKey)) {
-			statusSpan.innerText = 'Status: Installed'
-			statusSpan.style.color = '#4CAF50'
-		}
+	cardRows.forEach((row) => {
+		if (moduleIds.includes(row.getAttribute('data-module'))) markInstalled(row)
+	})
+
+	// Vector card also covers LSPosed
+	const lsposedIds = ['lsposed', 'zygisk_lsposed', 'LSPosed']
+	if (lsposedIds.some((id) => moduleIds.includes(id))) {
+		markInstalled(document.querySelector('[data-module="zygisk_vector"]'))
+	}
+
+	// HMA-OSS ships as an app too
+	exec('pm list packages org.frknkrc44.hma_oss').then((result) => {
+		if (result.errno !== 0) return
+		if (!result.stdout.includes('org.frknkrc44.hma_oss')) return
+
+		markInstalled(document.querySelector('[data-module="hma_oss_zygisk"]'))
 	})
 
 	exec('[[ -e /data/adb/modules/TA_utl ]]').then((result) => {
 		if (result.errno !== 0) return
 
-		const card = document.querySelector('[data-module="tricky_addon"]')
-		const statusSpan = card.querySelector('.status-text')
-		statusSpan.innerText = 'Status: Installed'
-		statusSpan.style.color = '#4CAF50'
+		markInstalled(document.querySelector('[data-module="tricky_addon"]'))
 	})
 })
 
@@ -187,8 +192,7 @@ exec('ksud module list').then((result) => {
 		const statusSpan = row.querySelector('.status-text')
 
 		if (moduleIds.includes(moduleKey)) {
-			statusSpan.innerText = 'Status: Installed ❌'
-			statusSpan.style.color = '#ff0000be'
+			setStatusText(statusSpan, 'status_incompatible', '#ff0000be')
 		}
 	})
 })
@@ -198,7 +202,7 @@ exec('susfs show enabled_features').then((result) => {
 	const container = document.getElementById('kernel-features-container')
 
 	if (result.errno !== 0) {
-		container.innerText = 'Failed to load enabled features'
+		setDynamicText(container, () => t('msg_failed_features'))
 		return
 	}
 	container.innerText = result.stdout.replaceAll('CONFIG_KSU_SUSFS_', '')
@@ -209,7 +213,7 @@ exec(`cat ${PERSISTENT_DIR}/log.txt`).then((result) => {
 	const container = document.getElementById('logs')
 
 	if (result.errno !== 0) {
-		container.textContent += 'Failed to load logs'
+		container.textContent += t('msg_failed_logs')
 		return
 	}
 	container.textContent += result.stdout
@@ -217,7 +221,7 @@ exec(`cat ${PERSISTENT_DIR}/log.txt`).then((result) => {
 
 	exec(`cat ${PERSISTENT_DIR}/logs.txt`).then((result) => {
 		if (result.errno !== 0) {
-			container.textContent += 'Failed to load logs'
+			container.textContent += t('msg_failed_logs')
 			return
 		}
 		container.textContent += result.stdout
@@ -239,7 +243,7 @@ exec('susfs show version').then((result) => {
 // Helper function to update config
 function updateConfig(config, value) {
 	exec(`sed -i "s/^${config}=.*/${config}=${value}/" ${PERSISTENT_DIR}/config.sh`).then((result) => {
-		if (result.errno !== 0) toast('Failed to update config')
+		if (result.errno !== 0) toast(t('msg_failed_update'))
 	})
 }
 
@@ -247,21 +251,21 @@ function updateConfig(config, value) {
 // Helper function to update config
 function updateConfig2(config, value) {
 	exec(`sed -i "s/^${config}=.*/${config}='${value}'/" ${PERSISTENT_DIR}/config.sh`).then((result) => {
-		if (result.errno !== 0) toast('Failed to update config')
+		if (result.errno !== 0) toast(t('msg_failed_update'))
 	})
 }
 
 // Helper function to set config immedialtely that no need to reboot
 function setFeature(cmd) {
 	exec(cmd).then((result) => {
-		toast(result.errno === 0 ? 'No need to reboot' : result.stderr)
+		toast(result.errno === 0 ? t('msg_no_reboot') : result.stderr)
 	})
 }
 
 // Load config and add toggle event
 exec(`cat ${PERSISTENT_DIR}/config.sh`).then((result) => {
 	if (result.errno !== 0) {
-		toast('Failed to load config')
+		toast(t('msg_failed_config'))
 		return
 	}
 
@@ -319,7 +323,7 @@ exec(`cat ${PERSISTENT_DIR}/config.sh`).then((result) => {
 				${enable ? 'rm -f' : 'touch'} "$i/disable"
 			done
 		`).then((result) => {
-			toast(result.errno === 0 ? 'Success' : result.stderr)
+			toast(result.errno === 0 ? t('msg_success') : result.stderr)
 		})
 	}
 
@@ -354,7 +358,7 @@ exec(`cat ${PERSISTENT_DIR}/config.sh`).then((result) => {
 
 	button.addEventListener('click', () => {
 		updateConfig2('config_verified_boot_hash', textField.value)
-		toast('Success')
+		toast(t('msg_success'))
 	})
 })()
 
@@ -434,7 +438,7 @@ cat <<'UNIQUE_EOF' > ${PERSISTENT_DIR}/${file}
 ${content}
 UNIQUE_EOF
 		`).then((result) => {
-				toast(result.errno === 0 ? 'Success' : result.stderr)
+				toast(result.errno === 0 ? t('msg_success') : result.stderr)
 			})
 		}
 	}
