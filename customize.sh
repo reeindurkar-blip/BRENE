@@ -1,9 +1,13 @@
 #!/bin/bash
+# shellcheck disable=SC2154
 KSU_BIN=/data/adb/ksud
 KSU_MODULES_DIR=/data/adb/modules
 SUSFS_BIN=/data/adb/ksu/bin/susfs
 PERSISTENT_DIR=/data/adb/brene
 DEST_BIN_DIR=/data/adb/ksu/bin
+
+# Load utils
+[[ -e "${MODPATH}/utils.sh" ]] && source "${MODPATH}/utils.sh"
 
 # Hot Install Support
 export MODULE_HOT_INSTALL_REQUEST="true"
@@ -33,16 +37,19 @@ chmod 755 "${DEST_BIN_DIR}/susfs"
 ln -f -s "${DEST_BIN_DIR}/susfs" "${DEST_BIN_DIR}/sus" 2> /dev/null || true       # For development
 ln -f -s "${DEST_BIN_DIR}/susfs" "${DEST_BIN_DIR}/ksu_susfs" 2> /dev/null || true # For compatibility
 
-susfs_ver=$(${SUSFS_BIN} show version 2> /dev/null)
-if [[ -n "${susfs_ver}" ]]; then
-	if [[ "${susfs_ver}" == "v2.0.0" ]]; then
-		abort "[❌] Not supported SuSFS version v2.0.0!"
-	else
-		echo "[✅] Detected SuSFS version: ${susfs_ver}"
-	fi
-else
-	abort "[❌] Not detected SuSFS version!"
-fi
+# susfs_ver=$(${SUSFS_BIN} show version 2> /dev/null)
+# if [[ -n "${susfs_ver}" ]]; then
+# 	if [[ "${susfs_ver}" == "v2.0.0" || "${susfs_ver}" == "v2.1.0" ]]; then
+# 		abort "[❌] Not supported SuSFS version ${susfs_ver}!"
+# 	else
+# 		echo "[✅] Detected SuSFS version: ${susfs_ver}"
+# 	fi
+# else
+# 	abort "[❌] Not detected SuSFS version!"
+# fi
+
+# Reset module description
+${KSU_BIN} module config set override.description "[Module Status: ⏱️ | SuSFS Patches: ⏱️] A SuSFS/KernelSU module for SuSFS patched kernels"
 
 # Disable other SuSFS modules
 [[ -e "${KSU_MODULES_DIR}/susfs4ksu" ]] && {
@@ -55,15 +62,17 @@ fi
 echo '[✅] Preparing brene persistent directory (/data/adb/brene)'
 mkdir -p "${PERSISTENT_DIR}"
 
-[[ ! -f "${PERSISTENT_DIR}/custom_sus_map.txt" ]] && {
-	cp "${MODPATH}/custom_sus_map.txt" "${PERSISTENT_DIR}" && echo '[✅] Added custom_sus_map.txt'
-}
-[[ ! -f "${PERSISTENT_DIR}/custom_sus_path.txt" ]] && {
-	cp "${MODPATH}/custom_sus_path.txt" "${PERSISTENT_DIR}" && echo '[✅] Added custom_sus_path.txt'
-}
-[[ ! -f "${PERSISTENT_DIR}/custom_sus_path_loop.txt" ]] && {
-	cp "${MODPATH}/custom_sus_path_loop.txt" "${PERSISTENT_DIR}" && echo '[✅] Added custom_sus_path_loop.txt'
-}
+files="
+custom_sus_map.txt
+custom_sus_mount.txt
+custom_sus_path.txt
+custom_sus_path_loop.txt
+"
+for file in ${files}; do
+	if [[ ! -f "${PERSISTENT_DIR}/${file}" ]]; then
+		touch "${PERSISTENT_DIR}/${file}" && echo "[✅] Added ${file}"
+	fi
+done
 
 if [[ ! -f "${PERSISTENT_DIR}/config.sh" ]]; then
 	cp "${MODPATH}/config.sh" "${PERSISTENT_DIR}" && echo '[✅] Added config.sh'
@@ -83,13 +92,8 @@ else
 	done < "${MODPATH}/config.sh"
 fi
 
-# Uname Spoofing
-kernel_version=$(uname -r | cut -d'-' -f1)
-android_release=$(${KSU_BIN} boot-info current-kmi | cut -d'-' -f1)
-config_uname_kernel_release="${kernel_version}-${android_release}-9-g690101101069"
-config_uname_kernel_version="#1 SMP PREEMPT $(resetprop ro.build.date)"
-sed -i "s/^config_uname_kernel_release=.*/config_uname_kernel_release='${config_uname_kernel_release}'/" ${PERSISTENT_DIR}/config.sh
-sed -i "s/^config_uname_kernel_version=.*/config_uname_kernel_version='${config_uname_kernel_version}'/" ${PERSISTENT_DIR}/config.sh
+# Remove fake_files folder
+[[ -d "${PERSISTENT_DIR}/fake_files" ]] && rm -rf "${PERSISTENT_DIR}/fake_files"
 
 # Disable outdated modules
 # echo "[✅] Disabling outdated modules"

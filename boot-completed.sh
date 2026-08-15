@@ -1,10 +1,12 @@
 #!/bin/bash
+# shellcheck disable=SC2154
 MODDIR=${0%/*}
 KSU_BIN=/data/adb/ksud
 KSU_MODULES_DIR=/data/adb/modules
 SUSFS_BIN=/data/adb/ksu/bin/susfs
 PERSISTENT_DIR=/data/adb/brene
 DEST_BIN_DIR=/data/adb/ksu/bin
+CUSTOM_ROM_NAMES="lineage|infinity|evolution|crdroid|mistos|axion|pixelos|rising|lunaris|halcyon|havoc|alphadroid|bliss|calyx|derpfest|graphene|lmodroid|lumine|matrixx|clover|yaap|aospa"
 
 # Load utils
 [[ -e "${MODDIR}/utils.sh" ]] && source "${MODDIR}/utils.sh"
@@ -12,25 +14,30 @@ DEST_BIN_DIR=/data/adb/ksu/bin
 [[ -e "${PERSISTENT_DIR}/config.sh" ]] && source "${PERSISTENT_DIR}/config.sh"
 
 # Update Description
+susfs_ver=$(${SUSFS_BIN} show version)
 description="A SuSFS/KernelSU module for SuSFS patched kernels"
-susfs_ver=$(${SUSFS_BIN} show version 2> /dev/null)
 if [[ -n "${susfs_ver}" ]]; then
-	status="[Module Status: ✅ | SuSFS Patches: ✅ ${susfs_ver}+]\\\\n"
+	${KSU_BIN} module config set override.description "[Module Status: ✅ | SuSFS Patches: ✅ ${susfs_ver}] ${description}"
 else
-	status="[Module Status: ❌ | SuSFS Patches: ❌]\\\\n"
+	${KSU_BIN} module config set override.description "[Module Status: ❌ | SuSFS Patches: ❌] ${description}"
 fi
-sed -i "s#^description=.*#description=${status}${description}#" "${MODDIR}/module.prop"
+
+# SU Compat
+if [[ "${config_su_compat}" == "1" ]]; then
+	${KSU_BIN} feature set su_compat 1
+fi
 
 # Kernel Umount
-[[ -n "${config_kernel_umount}" ]] && ${KSU_BIN} feature set kernel_umount "${config_kernel_umount}"
-# SU Compat
-[[ -n "${config_su_compat}" ]] && ${KSU_BIN} feature set su_compat "${config_su_compat}"
-${KSU_BIN} feature save
-
-# Android Verified Boot Hash Spoofing
-if [[ "${config_verified_boot_hash}" != '' ]]; then
-	resetprop_n "ro.boot.vbmeta.digest" "${config_verified_boot_hash}"
+if [[ "${config_kernel_umount}" == "1" ]]; then
+	${KSU_BIN} feature set kernel_umount 1
 fi
+
+# Hide SELinux modification
+if [[ "${config_selinux_hide}" == "1" ]]; then
+	${KSU_BIN} feature set selinux_hide 1
+fi
+
+${KSU_BIN} feature save
 
 # Developer Options
 if [[ "${config_developer_options}" == "1" ]]; then
@@ -53,21 +60,30 @@ elif [[ "${config_wireless_debugging}" == "0" ]]; then
 	settings put global adb_wifi_enabled 0
 fi
 
-# SELinux
+# SELinux Enforcing
 if [[ "${config_selinux}" == "1" ]]; then
 	[[ "$(getenforce)" != "Enforcing" ]] && setenforce 1
-elif [[ "${config_selinux}" == "0" ]]; then
-	[[ "$(getenforce)" == "Enforcing" ]] && setenforce 0
 fi
 
-# Remove Play Integrity Fix Props (EXPERIMENTAL)
-if [[ "${config_pif_props}" == "1" ]]; then
-	resetprop | grep -E "pihook|pixelprops|spoof" | sed -E "s/^\[(.*)\]:.*/\1/" | while IFS= read -r prop; do resetprop -p -d "$prop"; done
-fi
-
-# Remove Custom ROM Props (EXPERIMENTAL)
+# Remove Custom ROM Properties
 if [[ "${config_rom_props}" == "1" ]]; then
-	resetprop | grep -E "lineage|crdroid|halcyon" | sed -E "s/^\[(.*)\]:.*/\1/" | while IFS= read -r prop; do resetprop -p -d "$prop"; done
+	resetprop | grep -iE "${CUSTOM_ROM_NAMES}" | awk -F'[][]' '{print $2}' | while read -r prop; do
+		resetprop -d "${prop}"
+	done
+
+	resetprop -d "ro.modversion"
+fi
+
+# Remove Play Integrity Fix Properties
+if [[ "${config_pif_props}" == "1" ]]; then
+	resetprop | grep -iE "pihook|pixelprops|spoof" | awk -F'[][]' '{print $2}' | while read -r prop; do
+		resetprop -d -p "${prop}"
+	done
+fi
+
+# Max Saturation
+if [[ "${config_saturation}" == "1" ]]; then
+	service call SurfaceFlinger 1022 f 2.0
 fi
 
 #### Hide some sus paths, effective only for processes that are marked umounted with uid >= 10000 ####
@@ -117,20 +133,6 @@ if [[ "${config_paths_hiding__non_standard_sdcard}" == "1" ]]; then
 		pass=0
 		for x in ${standard_paths}; do
 			if [[ "/sdcard/${x}" == "${i}" ]]; then
-				pass=1
-				break
-			fi
-		done
-
-		[[ "${pass}" == "1" ]] && continue
-
-		brene_sus_path_loop "${i}"
-	done
-
-	for i in /data/media/0/*; do
-		pass=0
-		for x in ${standard_paths}; do
-			if [[ "/data/media/0/${x}" == "${i}" ]]; then
 				pass=1
 				break
 			fi
@@ -204,40 +206,24 @@ if [[ "${config_paths_hiding__sdcard_android_data_media_obb}" == "1" ]]; then
 
 	for i in ${packages}; do
 		path1=/sdcard/Android
-		path2=/data/media/0/Android
 		full_path1="${path1}/data/${i}"
 		full_path2="${path1}/media/${i}"
 		full_path3="${path1}/obb/${i}"
-		full_path4="${path2}/data/${i}"
-		full_path5="${path2}/media/${i}"
-		full_path6="${path2}/obb/${i}"
 		[[ -e "${full_path1}" ]] && brene_sus_path_loop "${full_path1}"
 		[[ -e "${full_path2}" ]] && brene_sus_path_loop "${full_path2}"
 		[[ -e "${full_path3}" ]] && brene_sus_path_loop "${full_path3}"
-		[[ -e "${full_path4}" ]] && brene_sus_path_loop "${full_path4}"
-		[[ -e "${full_path5}" ]] && brene_sus_path_loop "${full_path5}"
-		[[ -e "${full_path6}" ]] && brene_sus_path_loop "${full_path6}"
 	done
 
 	# path1=/sdcard/Android/data
 	# path2=/sdcard/Android/media
 	# path3=/sdcard/Android/obb
-	# path4=/data/media/0/Android/data
-	# path5=/data/media/0/Android/media
-	# path6=/data/media/0/Android/obb
 	# for i in $(pm list packages -3 | cut -d':' -f2); do
 	# 	full_path1="${path1}/${i}"
 	# 	full_path2="${path2}/${i}"
 	# 	full_path3="${path3}/${i}"
-	# 	full_path4="${path4}/${i}"
-	# 	full_path5="${path5}/${i}"
-	# 	full_path6="${path6}/${i}"
 	# 	[[ -e "${full_path1}" ]] && brene_sus_path_loop "${full_path1}"
 	# 	[[ -e "${full_path2}" ]] && brene_sus_path_loop "${full_path2}"
 	# 	[[ -e "${full_path3}" ]] && brene_sus_path_loop "${full_path3}"
-	# 	[[ -e "${full_path4}" ]] && brene_sus_path_loop "${full_path4}"
-	# 	[[ -e "${full_path5}" ]] && brene_sus_path_loop "${full_path5}"
-	# 	[[ -e "${full_path6}" ]] && brene_sus_path_loop "${full_path6}"
 	# done
 fi
 
@@ -251,7 +237,6 @@ if [[ "${config_brene_logs}" == "1" ]]; then
 	} >> "${PERSISTENT_DIR}/logs.txt"
 fi
 # brene_sus_path "/sys/block/loop0"
-brene_sus_path "/system/addon.d"
 brene_sus_path "/vendor/bin/install-recovery.sh"
 brene_sus_path "/system/bin/install-recovery.sh"
 
@@ -260,6 +245,7 @@ if [[ -e "${PERSISTENT_DIR}/custom_sus_map.txt" ]]; then
 	while IFS= read -r i; do
 		# Skip empty lines or comments
 		[[ -z "${i// /}" || "${i// /}" == "#"* ]] && continue
+
 		brene_sus_map "${i}"
 	done < "${PERSISTENT_DIR}/custom_sus_map.txt"
 fi
@@ -269,6 +255,7 @@ if [[ -e "${PERSISTENT_DIR}/custom_sus_path.txt" ]]; then
 	while IFS= read -r i; do
 		# Skip empty lines or comments
 		[[ -z "${i// /}" || "${i// /}" == "#"* ]] && continue
+
 		brene_sus_path "${i}"
 	done < "${PERSISTENT_DIR}/custom_sus_path.txt"
 fi
@@ -278,8 +265,19 @@ if [[ -e "${PERSISTENT_DIR}/custom_sus_path_loop.txt" ]]; then
 	while IFS= read -r i; do
 		# Skip empty lines or comments
 		[[ -z "${i// /}" || "${i// /}" == "#"* ]] && continue
+
 		brene_sus_path_loop "${i}"
 	done < "${PERSISTENT_DIR}/custom_sus_path_loop.txt"
+fi
+
+# Load custom_sus_mount.txt
+if [[ -e "${PERSISTENT_DIR}/custom_sus_mount.txt" ]]; then
+	while IFS= read -r i; do
+		# Skip empty lines or comments
+		[[ -z "${i// /}" || "${i// /}" == "#"* ]] && continue
+
+		brene_sus_mount "${i}"
+	done < "${PERSISTENT_DIR}/custom_sus_mount.txt"
 fi
 
 #### Hide the mmapped real file from various maps in /proc/self/, effective only for processes that are marked umounted with uid >= 10000 ####
@@ -316,24 +314,16 @@ if [[ "${config_hide_injections}" == "1" ]]; then
 
 	for i in /data/adb/modules/*; do
 		if [[ -e "${i}/system" ]]; then
-			for x in $(find "${i}/system" -type f -name "*.*"); do
+			for x in $(find "${i}/system" -type f); do
 				brene_sus_map "${x}"
 			done
 		fi
 	done
 
-	for i in $(find /data/adb/modules -name "*.so" | grep /zygisk/); do
+	for i in $(find /data/adb/modules -name "*.so"); do
 		brene_sus_map "${i}"
 	done
 fi
-
-# Uname Spoofing
-kernel_version=$(uname -r | cut -d'-' -f1)
-android_release=$(${KSU_BIN} boot-info current-kmi | cut -d'-' -f1)
-config_uname_kernel_release="${kernel_version}-${android_release}-9-g690101101069"
-config_uname_kernel_version="#1 SMP PREEMPT $(resetprop ro.build.date)"
-sed -i "s/^config_uname_kernel_release=.*/config_uname_kernel_release='${config_uname_kernel_release}'/" ${PERSISTENT_DIR}/config.sh
-sed -i "s/^config_uname_kernel_version=.*/config_uname_kernel_version='${config_uname_kernel_version}'/" ${PERSISTENT_DIR}/config.sh
 
 #### Adding sus mounts to umount list via built-in KernelSU kernel umount (not via add_try_umount from old susfs) ####
 # cat <<EOF >/dev/null
@@ -342,30 +332,146 @@ sed -i "s/^config_uname_kernel_version=.*/config_uname_kernel_version='${config_
 
 # ## This is just an example to add the sus mounts to kernel umount ##
 # if [ ! -f "/data/adb/susfs_no_auto_add_kernel_umount" ]; then
-# 	cat /proc/1/mountinfo | grep -E "^5[0-9]{5,} .*$|KSU" | awk '{print $5}' | while read -r LINE; do /data/adb/ksu/bin/ksud kernel umount add --flags 2 "${LINE}" 2>/dev/null; done
+# 	cat /proc/1/mountinfo | grep -E "^2[0-9]{9,} .*$|KSU" | awk '{print $5}' | while read -r LINE; do /data/adb/ksu/bin/ksud kernel umount add --flags 2 "${LINE}" 2>/dev/null; done
 # fi
 # EOF
 
 #### Adding sus mounts to umount list via built-in KernelSU kernel umount (not via add_try_umount from old susfs) ####
 # Umount Suspicious Mounts
 
-# 2b
 if [[ "${config_umount_suspicious_mounts}" == "1" ]]; then
 	## Don't forget to notify KernelSU that all ksu modules all mounted and ready ##
 	${KSU_BIN} kernel notify-module-mounted
 
-	cat /proc/1/mountinfo | grep -E "^2[0-9]{9,} .*$|KSU" | awk '{print $5}' | while read -r LINE; do ${KSU_BIN} kernel umount add --flags 2 "${LINE}" 2> /dev/null; done
+	cat /proc/1/mountinfo | grep -E "^2[0-9]{9,} .*$|KSU" | awk '{print $5}' | while read -r mount; do
+		${KSU_BIN} kernel umount add -f 2 "${mount}" 2> /dev/null
+	done
 fi
 
-# 500k
-if [[ "${config_umount_suspicious_mounts_500k}" == "1" ]]; then
-	## Don't forget to notify KernelSU that all ksu modules all mounted and ready ##
-	${KSU_BIN} kernel notify-module-mounted
+# Hide Suspicious PTYs
+if [[ "${config_hide_suspicious_ptys}" == "1" ]]; then
+	if [[ "${config_brene_logs}" == "1" ]]; then
+		{
+			echo ""
+			echo "####################"
+			echo "Hide Suspicious PTYs"
+			echo "####################"
+		} >> "${PERSISTENT_DIR}/logs.txt"
+	fi
 
-	cat /proc/1/mountinfo | grep -E "^5[0-9]{5,} .*$|KSU" | awk '{print $5}' | while read -r LINE; do ${KSU_BIN} kernel umount add --flags 2 "${LINE}" 2> /dev/null; done
+	for i in $(seq 0 9); do
+		brene_sus_path_loop "/dev/pts/${i}"
+	done
 fi
 
-resetprop -c 2> /dev/null || true
+# Hide framework-res.apk
+if [[ "${config_hide_framework_res_apk}" == "1" ]]; then
+	find /system -iname "*framework-res.apk" | while read -r path; do
+		brene_sus_map "${path}"
+	done
+fi
+
+spoof_android_system_properties() {
+	resetprop_n "init.svc.adbd" "stopped"
+	resetprop_n "init.svc_debug_pid.adbd" ""
+	resetprop_n "persist.sys.usb.config" "mtp"
+	resetprop_n "ro.adb.secure" "1"
+	resetprop_n "ro.crypto.state" "encrypted"
+	resetprop_n "ro.debuggable" "0"
+	resetprop_n "ro.force.debuggable" "0"
+	resetprop_n "ro.kernel.qemu" ""
+	resetprop_n "ro.secure" "1"
+	resetprop_n "ro.build.selinux" "1"
+	resetprop_n "ro.build.selinux.enforce" "1"
+	resetprop_n "ro.secureboot.lockstate" "locked"
+	resetprop_n "ro.is_ever_orange" "0"
+	resetprop_n "ro.bootmode" "normal"
+	resetprop_n "ro.bootimage.build.tags" "release-keys"
+	resetprop_n "ro.build.type" "user"
+	resetprop_n "ro.build.tags" "release-keys"
+	resetprop_n "vendor.boot.vbmeta.device_state" "locked"
+	resetprop_n "vendor.boot.verifiedbootstate" "green"
+
+	resetprop_n "ro.boot.flash.locked" "1"
+	resetprop_n "ro.boot.realme.lockstate" "1"
+	resetprop_n "ro.boot.realmebootstate" "green"
+	resetprop_n "ro.boot.verifiedbooterror" ""
+	resetprop_n "ro.boot.verifiedbootstate" "green"
+	resetprop_n "ro.boot.veritymode" "enforcing"
+	resetprop_n "ro.boot.veritymode.managed" "yes"
+
+	resetprop_n "ro.boot.vbmeta.size" "4096"
+	resetprop_n "ro.boot.vbmeta.hash_alg" "sha256"
+	resetprop_n "ro.boot.vbmeta.avb_version" "1.3"
+	resetprop_n "ro.boot.vbmeta.device_state" "locked"
+	resetprop_n "ro.boot.vbmeta.invalidate_on_error" "yes"
+
+	if_prop_value_exits_resetprop_n "ro.warranty_bit" "0"
+	if_prop_value_exits_resetprop_n "ro.vendor.boot.warranty_bit" "0"
+	if_prop_value_exits_resetprop_n "ro.vendor.warranty_bit" "0"
+	if_prop_value_exits_resetprop_n "ro.boot.warranty_bit" "0"
+
+	fingerprint_value=$(resetprop ro.build.fingerprint)
+	new_fingerprint_value="${fingerprint_value//userdebug/user}"
+	resetprop_n "ro.bootimage.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.odm.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.odm_dlkm.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.product.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.system.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.system_dlkm.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.system_ext.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.vendor.build.fingerprint" "${new_fingerprint_value}"
+	resetprop_n "ro.vendor_dlkm.build.fingerprint" "${new_fingerprint_value}"
+
+	new_utc_value=$(resetprop ro.build.date.utc)
+	resetprop_n "ro.bootimage.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.odm.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.odm_dlkm.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.product.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.system.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.system_dlkm.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.system_ext.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.vendor.build.date.utc" "${new_utc_value}"
+	resetprop_n "ro.vendor_dlkm.build.date.utc" "${new_utc_value}"
+
+	## Delete some prop names for newer pixel device ##
+	resetprop -d "ro.boot.verifiedbooterror"
+	resetprop -d "ro.boot.verifyerrorpart"
+	resetprop -d "crashrecovery.rescue_boot_count"
+
+	resetprop -d service.adb.root
+	resetprop -d service.adb.tcp.port
+
+	if [[ "$(resetprop ro.build.version.sdk)" -ge "36" ]]; then
+		resetprop -d sys.oem_unlock_allowed
+	else
+		resetprop_n "sys.oem_unlock_allowed" "0"
+	fi
+
+	resetprop -c --force
+}
+
+# Spoof Android System Properties
+if [[ "${config_spoof_system_properties}" == "1" ]]; then
+	spoof_android_system_properties
+fi
+
+# Spoof Android System Properties Every Minute
+if [[ "${config_spoof_system_properties_repeat}" == "1" ]]; then
+	while true; do
+		sleep 60
+		spoof_android_system_properties
+	done &
+fi
+
+# Android Verified Boot Hash Spoofing
+if [[ "${config_verified_boot_hash}" != '' ]]; then
+	resetprop_n "ro.boot.vbmeta.digest" "${config_verified_boot_hash}"
+fi
+
+resetprop -c --force
 
 if [[ "${config_brene_logs}" == "1" ]]; then
 	echo "boot-completed.sh ✅" >> "${PERSISTENT_DIR}/log.txt"
